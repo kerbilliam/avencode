@@ -1,11 +1,15 @@
 mod cli;
 mod mkv;
 mod nums;
+mod encode;
 
-use std::{fs, io::{self, BufRead, IsTerminal}, path::PathBuf};
+use std::{fs, io::{self, BufRead, IsTerminal}, path::PathBuf, time::Instant};
 
 use cli::Args;
 use clap::Parser;
+use mkv::MkvConfig;
+
+use crate::encode::invoke_ffmpeg;
 
 fn main() {
     let args = Args::parse();
@@ -28,9 +32,11 @@ fn main() {
         )
     } else {
         // Use the files provided via CLI args
-        let files = args.files.unwrap_or_default();
+        let files = args.files.clone().unwrap_or_default();
         Box::new(files.into_iter())
     };
+    
+    let now = Instant::now();
 
     let mut file_count= 0;
     let mut total_size: u64 = 0;
@@ -54,11 +60,26 @@ fn main() {
             eprintln!("Error: Not an mkv file. Skipping '{}'", path.display());
             continue;
         }
+        
+        // Get mkv config streams
+        let config = match MkvConfig::new(&path) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                eprintln!("Error configuring file '{}': {}", path.display(), e);
+                continue;
+            }
+        };
 
-        println!("Encoding '{}'", path.display());
+        invoke_ffmpeg(&config, &args);
+
         file_count += 1;
         total_size += metadata.len();
     }
+    
+    let elapsed_time = now.elapsed();
+    
+    // Print summary.
     println!("File count: {}", file_count);
     println!("Total Size: {}", nums::human_readable(total_size));
+    println!("Time Elapsed: {}", nums::format_time(elapsed_time.as_secs()));
 }

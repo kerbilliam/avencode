@@ -14,3 +14,20 @@ pub fn human_readable(size: u64) -> String {
         format!("{:.2} {}", float_size, units[idx])
     }
 }
+
+pub fn format_time(mut seconds: u64) -> String {
+    let mut hours = 0;
+    let mut minutes = 0;
+    
+    while seconds >= 60 {
+        minutes += 1;
+        seconds -= 60;        
+        
+        if minutes >= 60 {
+            hours += 1;
+            minutes -= 60;
+        }
+    }
+    
+    format!("{:02}:{:02}:{:02}", hours, minutes, seconds)
+}
