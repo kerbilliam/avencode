@@ -7,13 +7,13 @@ pub struct Args {
     /// CRF value to use. (default: 18)
     #[arg(long, default_value_t = 18)]
     pub crf: i32,
-    
+
     /// Encoding preset. (default: 4)
     #[arg(long, default_value_t = 4)]
     pub preset: i32,
 
-    /// Variance-Boost value. (default: 4)
-    #[arg(long, default_value_t = 4)]
+    /// Variance-Boost value. (default: 2)
+    #[arg(long, default_value_t = 2)]
     pub vboost: i32,
 
     /// Synthetic film grain value. (default: 0 for disabled)
@@ -43,10 +43,27 @@ pub struct Args {
     /// Deinterlace and preserve framerate.
     #[arg(long)]
     pub diframe_preserve: bool,
-    
+
+    /// Do not place keyframes on chapter markers.
+    #[arg(long)]
+    pub no_force_keyframes: bool,
+
+    /// Use hardware acceleration when verifying.
+    #[arg(long)]
+    pub hwaccel: bool,
+
+    /// Skip encoding and only verify the given files.
+    #[arg(long)]
+    pub verify_only: bool,
+
+    /// Encode without verifying the output.
+    #[arg(long)]
+    pub skip_verify: bool,
+
     /// Dry run mode.
     #[arg(short, long)]
     pub dry_run: bool,
-    
+
+    /// MKV files to encode. Pass - to read paths from stdin.
     pub files: Option<Vec<PathBuf>>,
 }
