@@ -49,6 +49,9 @@ pub struct StreamInfo {
     pub codec_name: String,
     pub codec_type: String,
     pub profile: Option<String>,
+    /// ffprobe `field_order`. Absent on streams that do not report one.
+    #[serde(default)]
+    pub field_order: Option<String>,
 }
 
 fn get_mkv_streams(path: &Path) -> Result<Vec<StreamInfo>, String> {
@@ -58,7 +61,7 @@ fn get_mkv_streams(path: &Path) -> Result<Vec<StreamInfo>, String> {
             "quiet",
             "-show_streams",
             "-show_entries",
-            "stream=index,codec_name,codec_type,profile",
+            "stream=index,codec_name,codec_type,profile,field_order",
             "-print_format",
             "json",
         ])
@@ -125,5 +128,20 @@ mod tests {
             output_path(Path::new("xéé")),
             PathBuf::from("xéé-reenc.mkv")
         );
+    }
+
+    #[test]
+    fn field_order_is_optional() {
+        let parsed: FFProbeOutput = serde_json::from_str(
+            r#"{"streams":[
+                {"index":0,"codec_name":"mpeg2video","codec_type":"video","field_order":"tt"},
+                {"index":1,"codec_name":"aac","codec_type":"audio","profile":"LC"}
+            ]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(parsed.streams[0].field_order.as_deref(), Some("tt"));
+        assert_eq!(parsed.streams[1].field_order, None);
+        assert_eq!(parsed.streams[1].profile.as_deref(), Some("LC"));
     }
 }

@@ -87,6 +87,71 @@ fn svt_params(args: &Args) -> String {
     params.join(":")
 }
 
+fn is_interlaced_order(order: &str) -> bool {
+    const ORDERS: [&str; 4] = ["tt", "bb", "tb", "bt"];
+    ORDERS.iter().any(|known| order.eq_ignore_ascii_case(known))
+}
+
+/// Field orders of mapped video streams that ffprobe marked interlaced.
+fn interlaced_field_orders<'a>(
+    streams: &'a [StreamInfo],
+    custom_map: &Option<Vec<usize>>,
+) -> Vec<&'a str> {
+    let mut orders: Vec<&str> = Vec::new();
+    for stream in streams {
+        if stream.codec_type != "video" {
+            continue;
+        }
+        if let Some(map) = custom_map
+            && !map.contains(&stream.index)
+        {
+            continue;
+        }
+        let Some(order) = stream.field_order.as_deref() else {
+            continue;
+        };
+        if !is_interlaced_order(order) {
+            continue;
+        }
+        if orders.iter().any(|seen| seen.eq_ignore_ascii_case(order)) {
+            continue;
+        }
+        orders.push(order);
+    }
+    orders
+}
+
+struct Deinterlace {
+    mode: &'static str,
+    automatic: bool,
+}
+
+fn deinterlace(config: &MkvConfig, args: &Args) -> Option<Deinterlace> {
+    // An explicit progressive batch wins over interlaced metadata.
+    if args.progressive {
+        return None;
+    }
+    if args.diframe_preserve {
+        return Some(Deinterlace {
+            mode: "send_frame",
+            automatic: false,
+        });
+    }
+    if args.deinterlace {
+        return Some(Deinterlace {
+            mode: "send_field",
+            automatic: false,
+        });
+    }
+    if interlaced_field_orders(&config.streams, &args.map).is_empty() {
+        return None;
+    }
+    Some(Deinterlace {
+        mode: "send_field",
+        automatic: true,
+    })
+}
+
 fn ffmpeg_args(config: &MkvConfig, args: &Args) -> Vec<String> {
     let mut ffargs = Vec::new();
     ffargs.push("-hide_banner".to_string());
@@ -107,14 +172,9 @@ fn ffmpeg_args(config: &MkvConfig, args: &Args) -> Vec<String> {
     ffargs.push("-map".to_string());
     ffargs.push("0:t?".to_string());
 
-    if args.deinterlace || args.diframe_preserve {
-        let mode = if args.diframe_preserve {
-            "send_frame"
-        } else {
-            "send_field"
-        };
+    if let Some(deinterlace) = deinterlace(config, args) {
         ffargs.push("-vf".to_string());
-        ffargs.push(format!("bwdif=mode={mode}"));
+        ffargs.push(format!("bwdif=mode={}", deinterlace.mode));
     }
 
     if !args.no_force_keyframes {
@@ -160,6 +220,18 @@ fn format_command(args: &[String]) -> String {
 }
 
 pub fn run(config: &MkvConfig, args: &Args) -> Result<(), String> {
+    if let Some(deinterlace) = deinterlace(config, args)
+        && deinterlace.automatic
+    {
+        let orders = interlaced_field_orders(&config.streams, &args.map);
+        eprintln!(
+            "Interlaced video in '{}' ({}); deinterlacing with bwdif mode={}.",
+            config.input.display(),
+            orders.join(", "),
+            deinterlace.mode
+        );
+    }
+
     let ffargs = ffmpeg_args(config, args);
     if args.dry_run {
         println!("{}", format_command(&ffargs));
@@ -252,7 +324,13 @@ mod tests {
             codec_name: codec_name.to_string(),
             codec_type: codec_type.to_string(),
             profile: profile.map(str::to_string),
+            field_order: None,
         }
+    }
+
+    fn with_field_order(mut stream: StreamInfo, order: &str) -> StreamInfo {
+        stream.field_order = Some(order.to_string());
+        stream
     }
 
     fn sample_args() -> Args {
@@ -267,6 +345,7 @@ mod tests {
             stop: None,
             deinterlace: false,
             diframe_preserve: false,
+            progressive: false,
             no_force_keyframes: false,
             hwaccel: false,
             verify_only: false,
@@ -393,6 +472,7 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair[0] == "-map_chapters" && pair[1] == "0")
         );
+        assert!(!ffargs.iter().any(|arg| arg.contains("bwdif")));
 
         let printed = format_command(&ffargs);
         assert!(printed.starts_with("ffmpeg "));
@@ -421,5 +501,94 @@ mod tests {
         assert!(ffargs.iter().any(|arg| arg == "bwdif=mode=send_frame"));
         assert!(params.contains("film-grain=8"));
         assert!(params.contains("film-grain-denoise=1"));
+    }
+
+    fn config_with(streams: Vec<StreamInfo>) -> MkvConfig {
+        MkvConfig {
+            input: PathBuf::from("show.mkv"),
+            output: PathBuf::from("show-reenc.mkv"),
+            streams,
+        }
+    }
+
+    #[test]
+    fn interlaced_video_uses_send_field_without_a_flag() {
+        for order in ["tt", "bb", "tb", "bt", "TT"] {
+            let config = config_with(vec![with_field_order(
+                stream(0, "video", "mpeg2video", None),
+                order,
+            )]);
+            let ffargs = ffmpeg_args(&config, &sample_args());
+            assert!(
+                ffargs.iter().any(|arg| arg == "bwdif=mode=send_field"),
+                "{order} should deinterlace: {ffargs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn progressive_and_unknown_video_is_left_alone() {
+        for order in [None, Some("progressive"), Some("unknown"), Some("")] {
+            let mut video = stream(0, "video", "h264", None);
+            video.field_order = order.map(str::to_string);
+            let config = config_with(vec![
+                video,
+                with_field_order(stream(1, "audio", "aac", None), "tt"),
+            ]);
+            let ffargs = ffmpeg_args(&config, &sample_args());
+            assert!(
+                !ffargs.iter().any(|arg| arg.contains("bwdif")),
+                "{order:?} should not deinterlace: {ffargs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn progressive_flag_skips_interlaced_video() {
+        let config = config_with(vec![with_field_order(
+            stream(0, "video", "mpeg2video", None),
+            "tt",
+        )]);
+        let mut args = sample_args();
+        args.progressive = true;
+        let ffargs = ffmpeg_args(&config, &args);
+        assert!(!ffargs.iter().any(|arg| arg.contains("bwdif")));
+    }
+
+    #[test]
+    fn deinterlace_flags_apply_even_when_video_is_progressive() {
+        let config = config_with(vec![with_field_order(
+            stream(0, "video", "h264", None),
+            "progressive",
+        )]);
+
+        let mut send_field = sample_args();
+        send_field.deinterlace = true;
+        let ffargs = ffmpeg_args(&config, &send_field);
+        assert!(ffargs.iter().any(|arg| arg == "bwdif=mode=send_field"));
+
+        let mut send_frame = sample_args();
+        send_frame.diframe_preserve = true;
+        let ffargs = ffmpeg_args(&config, &send_frame);
+        assert!(ffargs.iter().any(|arg| arg == "bwdif=mode=send_frame"));
+    }
+
+    #[test]
+    fn only_mapped_video_decides_deinterlace() {
+        let streams = vec![
+            with_field_order(stream(0, "video", "mpeg2video", None), "bb"),
+            with_field_order(stream(1, "video", "h264", None), "progressive"),
+        ];
+        let config = config_with(streams);
+
+        let mut progressive_only = sample_args();
+        progressive_only.map = Some(vec![1]);
+        let ffargs = ffmpeg_args(&config, &progressive_only);
+        assert!(!ffargs.iter().any(|arg| arg.contains("bwdif")));
+
+        let mut interlaced_only = sample_args();
+        interlaced_only.map = Some(vec![0]);
+        let ffargs = ffmpeg_args(&config, &interlaced_only);
+        assert!(ffargs.iter().any(|arg| arg == "bwdif=mode=send_field"));
     }
 }

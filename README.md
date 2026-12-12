@@ -7,6 +7,7 @@
 ## Features
 
 * **AV1 encoding.** Video streams are encoded with `libsvtav1` as `yuv420p10le`. Other video, audio, and subtitle streams in the file are mapped in order. Stream types outside those three are left out. Attachments are mapped with `-map 0:t?`.
+* **Deinterlacing.** Each mapped video stream's `field_order` is read from ffprobe. Interlaced orders (`tt`, `bb`, `tb`, `bt`) are deinterlaced with `bwdif` in `send_field` mode, which emits one frame per field. Progressive, unknown, and missing orders are encoded without a deinterlace filter. `--progressive` treats every input as progressive and skips the filter. `--deinterlace` and `--diframe-preserve` apply a filter to every file.
 * **Lossless audio to FLAC.** TrueHD, PCM (`pcm_s16le`, `pcm_s24le`, `pcm_s16be`, `pcm_s24be`, `pcm_bluray`), and DTS are eligible. DTS is converted only when its profile is exactly `DTS-HD MA`. Other audio, including DTS:X, is copied. Subtitles are copied.
 * **Keyframes on chapters.** ffmpeg is told to force a keyframe at each chapter. `--no-force-keyframes` turns that off. Chapters are copied unless `--start` or `--stop` is set, in which case they are dropped.
 * **Verification.** After a successful encode, the output is decoded to `null`. An empty decode log is removed. A log with errors is kept beside the file as `FILE_errors.log`.
@@ -66,13 +67,16 @@ An output that already exists is left in place. That file counts as failed. ffmp
 | `--map` | all handled streams | Comma-separated input stream indexes to keep, such as `--map 0,1,2`. |
 | `--start` | | Trim start, in ffmpeg's time format. Drops chapters. |
 | `--stop` | | Trim end, in ffmpeg's time format. Drops chapters. |
-| `--deinterlace` | off | `bwdif` in `send_field` mode. |
-| `--diframe-preserve` | off | `bwdif` in `send_frame` mode. This wins when both deinterlace flags are set. |
+| `--deinterlace` | off | Force `bwdif` in `send_field` mode on every file, including progressive video. |
+| `--diframe-preserve` | off | Force `bwdif` in `send_frame` mode on every file. This wins when both deinterlace flags are set. |
+| `--progressive` | off | Treat every input as progressive and do not deinterlace. Cannot be combined with `--deinterlace` or `--diframe-preserve`. |
 | `--no-force-keyframes` | off | Do not force keyframes at chapter markers. |
 | `--hwaccel` | off | During verification, pass `-hwaccel auto` to ffmpeg. |
 | `--verify-only` | off | Do not encode. Decode each input and print the failure count. Exits `0`. |
 | `--skip-verify` | off | Encode without decoding the output afterward. |
 | `-d`, `--dry-run` | off | Print each ffmpeg command and the file count. Nothing is encoded. |
+
+By default, a file is deinterlaced when any mapped video stream has an interlaced `field_order`. The filter is `bwdif=mode=send_field`. avencode prints the field order before it encodes that file. One interlaced stream deinterlaces the file's video, because the filter is applied to every video stream. `--progressive` turns the check off for the whole batch. `--deinterlace` and `--diframe-preserve` deinterlace even when the file is progressive.
 
 `--map` that does not include index `0` prints a warning and continues. Video usually starts at index 0.
 

@@ -36,13 +36,17 @@ pub struct Args {
     #[arg(long)]
     pub stop: Option<String>,
 
-    /// Deinterlace.
+    /// Deinterlace every file with bwdif in send_field mode.
     #[arg(long)]
     pub deinterlace: bool,
 
-    /// Deinterlace and preserve framerate.
+    /// Deinterlace every file with bwdif in send_frame mode.
     #[arg(long)]
     pub diframe_preserve: bool,
+
+    /// All input files are progressive. Do not deinterlace.
+    #[arg(long, conflicts_with_all = ["deinterlace", "diframe_preserve"])]
+    pub progressive: bool,
 
     /// Do not place keyframes on chapter markers.
     #[arg(long)]
